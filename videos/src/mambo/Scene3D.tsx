@@ -14,14 +14,15 @@ type CharacterDef = {
   faceRot: number; // giro para que la cara mire a cámara
   zMinMm: number; // base de la cabeza en el STL
   zMaxMm: number;
+  ceilingMm: number; // techo del hueco que apoya en la boca del tubo
   eyeMm: [number, number, number]; // ojo del guiño (x, altura, adelante)
 };
 export const CHARACTERS: Record<CharacterId, CharacterDef> = {
-  fantasma: { stl: "fantasma", faceRot: Math.PI, zMinMm: -5.5, zMaxMm: 19.15, eyeMm: [4.2, 5.4, 12.2] },
-  alien: { stl: "alien", faceRot: 0, zMinMm: -13.6, zMaxMm: 16.91, eyeMm: [6.8, 2.6, 12.6] },
+  fantasma: { stl: "fantasma", faceRot: Math.PI, zMinMm: -5.5, zMaxMm: 19.15, ceilingMm: 11.5, eyeMm: [4.2, 5.4, 12.2] },
+  alien: { stl: "alien", faceRot: 0, zMinMm: 0, zMaxMm: 30.51, ceilingMm: 25.1, eyeMm: [6.8, 16.2, 12.6] },
 };
-// Encastre: el techo del hueco de la cabeza (11,5 mm) apoya en la boca del tubo (110 mm).
-const HEAD_OFFSET = (110 - 11.5) * MM;
+// Encastre: el techo del hueco de la cabeza apoya en la boca del tubo (110 mm).
+const headOffset = (ch: CharacterDef) => (110 - ch.ceilingMm) * MM;
 
 export type Palette = { raw: string; head: string; tube: string };
 
@@ -218,7 +219,7 @@ const Tubito: React.FC<{
 }> = ({ head, tube, ch, headMat, tubeMat }) => (
   <group>
     <mesh geometry={tube} material={tubeMat} castShadow receiveShadow />
-    <group position={[0, HEAD_OFFSET, 0]} rotation={[0, ch.faceRot, 0]}>
+    <group position={[0, headOffset(ch), 0]} rotation={[0, ch.faceRot, 0]}>
       {(Array.isArray(headMat) ? headMat : [headMat]).map((m, i) => (
         <mesh key={i} geometry={head} material={m} castShadow receiveShadow />
       ))}
@@ -235,7 +236,7 @@ const Sketch: React.FC<{
 }> = ({ ph, head, tube, ch, holoFill }) => {
   const sh = useMemo(() => holoShader(), []);
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
-  const top = HEAD_OFFSET + ch.zMaxMm * MM;
+  const top = headOffset(ch) + ch.zMaxMm * MM;
   const p = ph.p;
   const reveal = ease(range(p, 0.0, 0.35));
   const grid = ease(range(p, 0.3, 0.55));
@@ -400,9 +401,9 @@ export const Scene3D: React.FC<{
   const wipeHigh = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
   if (!head || !tube) return null;
 
-  const headTop = HEAD_OFFSET + ch.zMaxMm * MM;
-  const headMid = HEAD_OFFSET + ((ch.zMaxMm + ch.zMinMm) / 2) * MM;
-  const headBottom = HEAD_OFFSET + ch.zMinMm * MM;
+  const headTop = headOffset(ch) + ch.zMaxMm * MM;
+  const headMid = headOffset(ch) + ((ch.zMaxMm + ch.zMinMm) / 2) * MM;
+  const headBottom = headOffset(ch) + ch.zMinMm * MM;
 
   let cam = { pos: new THREE.Vector3(0, 1, 4), target: new THREE.Vector3(0, 1, 0), fov: 30 };
   let content: React.ReactNode = null;
@@ -487,21 +488,21 @@ export const Scene3D: React.FC<{
     if (isWink) {
       const k = ease(range(wt, 0, 0.9));
       cam = {
-        pos: new THREE.Vector3(0.25 * (1 - k), headMid + 0.05, 3.2 - k * 0.9),
-        target: new THREE.Vector3(0, headMid - 0.12 * (1 - k), 0),
+        pos: new THREE.Vector3(0.25 * (1 - k), headMid + 0.02, 3.4 - k * 0.6),
+        target: new THREE.Vector3(0, headMid + 0.04 - 0.1 * (1 - k), 0),
         fov: 24,
       };
     } else {
       // arranca en la cabeza (se ve el pintado) y abre a plano entero sobre la mesa
       const k = ease(range(ph.p, 0.25, 1));
       cam = {
-        pos: new THREE.Vector3(0.5 + k * 0.6, headMid + 0.05 - k * 0.55, 1.4 + k * 3.6),
+        pos: new THREE.Vector3(0.5 + k * 0.6, headMid + 0.05 - k * 0.55, 2.3 + k * 2.7),
         target: new THREE.Vector3(0, headMid - k * 0.62, 0),
         fov: 24,
       };
     }
     env = 0.5;
-    const eye = new THREE.Vector3(ch.eyeMm[0] * MM, HEAD_OFFSET + ch.eyeMm[1] * MM, (ch.eyeMm[2] + 1.5) * MM);
+    const eye = new THREE.Vector3(ch.eyeMm[0] * MM, headOffset(ch) + ch.eyeMm[1] * MM, (ch.eyeMm[2] + 1.5) * MM);
     content = (
       <group>
         <Table />
