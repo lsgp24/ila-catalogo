@@ -5,3 +5,7 @@ dist
 
 # Ignore the output video from Git but not videos you import into src/.
 out
+
+# Modelos 3D originales de Mambo Lab: no se suben al repo
+public/mambo/models/
+modelos-originales/

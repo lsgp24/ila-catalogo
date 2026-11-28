@@ -5,7 +5,8 @@ import { ThreeCanvas } from "@remotion/three";
 import { loadFont } from "@remotion/google-fonts/ArchivoBlack";
 import * as THREE from "three";
 import { z } from "zod";
-import { Scene3D } from "./Scene3D";
+import { CHARACTERS, Scene3D } from "./Scene3D";
+import { useStl } from "./models";
 import { BOUNDS, Cut, Phase, getPhase, range } from "./timeline";
 
 const { fontFamily } = loadFont();
@@ -16,11 +17,26 @@ export const naceSchema = z.object({
   episode: z.number(),
   optionA: z.string(),
   optionB: z.string(),
-  bodyColor: z.string(),
-  baseColor: z.string(),
+  character: z.enum(["fantasma", "alien"]),
+  rawColor: z.string(),
+  headColor: z.string(),
+  tubeColor: z.string(),
   withAudio: z.boolean(),
 });
 export type NaceProps = z.infer<typeof naceSchema>;
+
+class Catch extends React.Component<{ children: React.ReactNode }, { e: boolean }> {
+  state = { e: false };
+  static getDerivedStateFromError() {
+    return { e: true };
+  }
+  componentDidCatch(err: unknown) {
+    console.warn("SCENE ERROR", String(err), (err as Error)?.stack);
+  }
+  render() {
+    return this.state.e ? null : this.props.children;
+  }
+}
 
 // ---------- Fondos desenfocados (bokeh) ----------
 const Bokeh: React.FC<{ color: string; count: number; seed: number; t: number; blur: number }> = ({
@@ -241,6 +257,9 @@ export const NaceUnTubito: React.FC<NaceProps & { atTime?: number }> = (props) =
   const { fps, width, height } = useVideoConfig();
   const t = props.atTime ?? frame / fps;
   const ph = getPhase(t, props.cut);
+  // los STL se cargan acá (fuera del canvas) para que el render espere a que estén listos
+  const head = useStl(CHARACTERS[props.character].stl);
+  const tube = useStl("tubo");
   const vignette = interpolate(t, [0, 0.4], [0.75, 0.45], { extrapolateRight: "clamp" });
   return (
     <AbsoluteFill style={{ backgroundColor: "#0b0806" }}>
@@ -259,7 +278,15 @@ export const NaceUnTubito: React.FC<NaceProps & { atTime?: number }> = (props) =
         }}
         camera={{ fov: 30, near: 0.01, far: 100, position: [0, 1, 4] }}
       >
-        <Scene3D ph={ph} palette={{ body: props.bodyColor, base: props.baseColor }} />
+        <Catch>
+        <Scene3D
+          ph={ph}
+          character={props.character}
+          head={head}
+          tube={tube}
+          palette={{ raw: props.rawColor, head: props.headColor, tube: props.tubeColor }}
+        />
+        </Catch>
       </ThreeCanvas>
       <AbsoluteFill
         style={{ background: `radial-gradient(ellipse at 50% 48%, transparent 45%, rgba(0,0,0,${vignette}) 100%)` }}

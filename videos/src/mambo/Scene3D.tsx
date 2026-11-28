@@ -3,83 +3,84 @@ import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { random } from "remotion";
-import { Tubito, TubitoMaterials } from "./Tubito";
-import { EYE_X, EYE_Y, EYE_Z, EYE_R, HEIGHT, circle, meridian, parallel, radiusAt, strokeGeometry } from "./geometry";
-import { makeLayerBump, makePEI, makeRadialAlpha, makeSoft, makeWood } from "./textures";
+import { MM, radiusProfile } from "./models";
+import { makePEI, makeRadialAlpha, makeSoft, makeWood } from "./textures";
 import { PhaseInfo, clamp, ease, easeOut, range } from "./timeline";
 
-export type Palette = { body: string; base: string };
+// ---------- Personajes (STL reales) ----------
+export type CharacterId = "fantasma" | "alien";
+type CharacterDef = {
+  stl: string;
+  faceRot: number; // giro para que la cara mire a cámara
+  zMinMm: number; // base de la cabeza en el STL
+  zMaxMm: number;
+  eyeMm: [number, number, number]; // ojo del guiño (x, altura, adelante)
+};
+export const CHARACTERS: Record<CharacterId, CharacterDef> = {
+  fantasma: { stl: "fantasma", faceRot: Math.PI, zMinMm: -5.5, zMaxMm: 19.15, eyeMm: [4.2, 5.4, 12.2] },
+  alien: { stl: "alien", faceRot: 0, zMinMm: -13.6, zMaxMm: 16.91, eyeMm: [6.8, 2.6, 12.6] },
+};
+// Encastre: el techo del hueco de la cabeza (11,5 mm) apoya en la boca del tubo (110 mm).
+const HEAD_OFFSET = (110 - 11.5) * MM;
+
+export type Palette = { raw: string; head: string; tube: string };
+
+// PLA con líneas de capa de 0,2 mm reales (en coordenadas de mundo, sin UVs).
+const pla = (color: string, layer: number, extra: Partial<THREE.MeshPhysicalMaterialParameters> = {}) => {
+  const m = new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: 0.45,
+    clearcoat: 0.2,
+    clearcoatRoughness: 0.4,
+    sheen: 0.25,
+    sheenRoughness: 0.6,
+    ...extra,
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uLayer = { value: layer };
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vWY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWY = (modelMatrix * vec4(transformed, 1.0)).y;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vWY;\nuniform float uLayer;")
+      .replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+        float lw = ${(0.2 * MM).toFixed(6)};
+        float lp = vWY / lw * 6.2831853;
+        float laa = clamp(1.0 - fwidth(vWY) / lw * 1.2, 0.0, 1.0);
+        float ls = sin(lp) + 0.35 * sin(lp * 0.37 + 1.3);
+        normal = normalize(normal + (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz * ls * 0.22 * uLayer * laa);
+        diffuseColor.rgb *= 1.0 - 0.06 * uLayer * laa * (0.5 + 0.5 * sin(lp));`,
+      );
+  };
+  m.customProgramCacheKey = () => `pla-${layer}`;
+  return m;
+};
 
 const useMaterials = (palette: Palette) =>
   useMemo(() => {
-    const bump = makeLayerBump();
-    const pla = (color: string, extra: Partial<THREE.MeshPhysicalMaterialParameters> = {}) =>
-      new THREE.MeshPhysicalMaterial({
-        color,
-        roughness: 0.42,
-        metalness: 0,
-        clearcoat: 0.25,
-        clearcoatRoughness: 0.35,
-        sheen: 0.3,
-        sheenRoughness: 0.6,
-        bumpMap: bump,
-        bumpScale: 1.4,
-        ...extra,
-      });
-    const paint = (color: string, extra: Partial<THREE.MeshPhysicalMaterialParameters> = {}) =>
-      new THREE.MeshPhysicalMaterial({
-        color,
-        roughness: 0.38,
-        clearcoat: 0.55,
-        clearcoatRoughness: 0.25,
-        bumpMap: bump,
-        bumpScale: 0.45,
-        ...extra,
-      });
-    const rawBody = pla("#ece5d8");
-    const raw: TubitoMaterials = {
-      body: rawBody,
-      base: rawBody,
-      eye: rawBody,
-      pupil: rawBody,
-      mouth: rawBody,
-      shine: rawBody,
-    };
-    const painted: TubitoMaterials = {
-      body: paint(palette.body),
-      base: paint(palette.base, { roughness: 0.5 }),
-      eye: paint("#f7f3ea", { roughness: 0.2, clearcoat: 1, bumpScale: 0.15 }),
-      pupil: paint("#121212", { roughness: 0.15, clearcoat: 1, bumpScale: 0 }),
-      mouth: paint("#2a1712", { bumpScale: 0 }),
-      shine: new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false }),
-    };
-    const holoMat = new THREE.MeshPhysicalMaterial({
+    const raw = pla(palette.raw, 1);
+    const rawCap = new THREE.MeshStandardMaterial({ color: palette.raw, roughness: 0.6, side: THREE.BackSide });
+    const head = pla(palette.head, 0.45, { roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.2 });
+    const tube = pla(palette.tube, 0.7, { roughness: 0.72, clearcoat: 0.05, sheen: 0.1 });
+    const holo = new THREE.MeshPhysicalMaterial({
       color: "#ffcf8a",
       emissive: "#ff9a3c",
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.4,
       roughness: 0.25,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.6,
       depthWrite: false,
     });
-    const holo: TubitoMaterials = {
-      body: holoMat,
-      base: holoMat,
-      eye: holoMat,
-      pupil: holoMat,
-      mouth: holoMat,
-      shine: holoMat,
-    };
-    const all = (m: TubitoMaterials) => Array.from(new Set(Object.values(m)));
-    return { raw, painted, holo, all };
-  }, [palette.body, palette.base]);
+    return { raw, rawCap, head, tube, holo };
+  }, [palette.raw, palette.head, palette.tube]);
 
-const setClip = (mats: THREE.Material[], planes: THREE.Plane[]) => {
+const setClip = (mats: THREE.Material[], planes: THREE.Plane[]) =>
   mats.forEach((m) => {
     m.clippingPlanes = planes;
     m.clipShadows = true;
   });
-};
 
 // Entorno de reflejos (estudio) sin descargas.
 const Env: React.FC<{ intensity: number }> = ({ intensity }) => {
@@ -95,11 +96,7 @@ const Env: React.FC<{ intensity: number }> = ({ intensity }) => {
   return null;
 };
 
-const CameraRig: React.FC<{ pos: THREE.Vector3; target: THREE.Vector3; fov: number }> = ({
-  pos,
-  target,
-  fov,
-}) => {
+const CameraRig: React.FC<{ pos: THREE.Vector3; target: THREE.Vector3; fov: number }> = ({ pos, target, fov }) => {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   camera.position.copy(pos);
   camera.lookAt(target);
@@ -111,17 +108,11 @@ const CameraRig: React.FC<{ pos: THREE.Vector3; target: THREE.Vector3; fov: numb
 };
 
 // ---------- Boquilla de la impresora ----------
-const Nozzle: React.FC<{ position: [number, number, number] }> = ({ position }) => {
-  const brass = useMemo(
-    () => new THREE.MeshPhysicalMaterial({ color: "#c9a24a", metalness: 1, roughness: 0.28 }),
-    [],
-  );
-  const alu = useMemo(
-    () => new THREE.MeshPhysicalMaterial({ color: "#b9bcc0", metalness: 1, roughness: 0.4 }),
-    [],
-  );
+const Nozzle: React.FC<{ position: [number, number, number]; scale?: number }> = ({ position, scale = 1 }) => {
+  const brass = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#c9a24a", metalness: 1, roughness: 0.28 }), []);
+  const alu = useMemo(() => new THREE.MeshPhysicalMaterial({ color: "#b9bcc0", metalness: 1, roughness: 0.4 }), []);
   return (
-    <group position={position}>
+    <group position={position} scale={scale}>
       <mesh position={[0, 0.07, 0]} material={brass} castShadow>
         <cylinderGeometry args={[0.085, 0.012, 0.14, 32]} />
       </mesh>
@@ -176,157 +167,112 @@ const Drop: React.FC<{ ph: PhaseInfo }> = ({ ph }) => {
 };
 
 // ---------- Fase 2: boceto luminoso -> malla -> volumen ----------
-const Stroke: React.FC<{ geo: THREE.TubeGeometry; halo: THREE.TubeGeometry; prog: number; opacity: number }> = ({
-  geo,
-  halo,
-  prog,
-  opacity,
-}) => {
-  const core = useMemo(
-    () => new THREE.MeshBasicMaterial({ color: "#fff4dc", toneMapped: false, transparent: true }),
-    [],
-  );
-  const glow = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: "#ff9d3d",
-        toneMapped: false,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    [],
-  );
-  core.opacity = opacity;
-  glow.opacity = 0.35 * opacity;
-  const n = geo.index!.count;
-  const draw = Math.floor((prog * n) / 6) * 6;
-  geo.setDrawRange(0, draw);
-  halo.setDrawRange(0, Math.floor((prog * halo.index!.count) / 6) * 6);
-  if (prog <= 0 || opacity <= 0) return null;
-  return (
-    <group>
-      <mesh geometry={geo} material={core} />
-      <mesh geometry={halo} material={glow} />
+const holoShader = () =>
+  new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uReveal: { value: 0 },
+      uRim: { value: 1 },
+      uGrid: { value: 0 },
+      uFade: { value: 1 },
+    },
+    vertexShader: `
+      varying vec3 vW; varying vec3 vN; varying vec3 vV;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vN = normalize(mat3(modelMatrix) * normal);
+        vV = normalize(cameraPosition - w.xyz);
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `
+      uniform float uReveal; uniform float uRim; uniform float uGrid; uniform float uFade;
+      varying vec3 vW; varying vec3 vN; varying vec3 vV;
+      float gridLine(float v, float w) {
+        float d = abs(fract(v) - 0.5);
+        float fw = fwidth(v);
+        return 1.0 - smoothstep(0.5 - w - fw, 0.5 - w, d);
+      }
+      void main() {
+        if (vW.y > uReveal) discard;
+        float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.0);
+        float ang = atan(vW.x, vW.z) / 6.2831853 * 28.0;
+        float g = max(gridLine(vW.y * 42.0, 0.03), gridLine(ang, 0.03));
+        float scan = smoothstep(0.06, 0.0, uReveal - vW.y) * 1.5;
+        float a = (rim * uRim * 1.4 + g * uGrid * 0.8 + scan) * uFade;
+        if (!gl_FrontFacing) a *= 0.35;
+        vec3 col = mix(vec3(1.0, 0.62, 0.25), vec3(1.0, 0.95, 0.85), clamp(rim + scan, 0.0, 1.0));
+        gl_FragColor = vec4(col * a, a);
+      }`,
+  });
+
+const Tubito: React.FC<{
+  head: THREE.BufferGeometry;
+  tube: THREE.BufferGeometry;
+  ch: CharacterDef;
+  headMat: THREE.Material | THREE.Material[];
+  tubeMat: THREE.Material;
+}> = ({ head, tube, ch, headMat, tubeMat }) => (
+  <group>
+    <mesh geometry={tube} material={tubeMat} castShadow receiveShadow />
+    <group position={[0, HEAD_OFFSET, 0]} rotation={[0, ch.faceRot, 0]}>
+      {(Array.isArray(headMat) ? headMat : [headMat]).map((m, i) => (
+        <mesh key={i} geometry={head} material={m} castShadow receiveShadow />
+      ))}
     </group>
-  );
-};
+  </group>
+);
 
-const N_MERIDIANS = 16;
-const PARALLEL_Y = [0.06, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.38, 1.52, 1.64];
-
-const Sketch: React.FC<{ ph: PhaseInfo; holo: TubitoMaterials; allHolo: THREE.Material[] }> = ({
-  ph,
-  holo,
-  allHolo,
-}) => {
-  const strokes = useMemo(() => {
-    const mk = (pts: THREE.Vector3[], closed = false) => ({
-      geo: strokeGeometry(pts, 0.006, closed),
-      halo: strokeGeometry(pts, 0.022, closed),
-    });
-    return {
-      outline: [mk(meridian(Math.PI / 2)), mk(meridian(-Math.PI / 2))],
-      eyes: [-1, 1].map((s) => mk(circle(s * EYE_X, EYE_Y, EYE_Z + EYE_R + 0.01, EYE_R), true)),
-      meridians: Array.from({ length: N_MERIDIANS }, (_, i) => mk(meridian((i / N_MERIDIANS) * Math.PI * 2))),
-      parallels: PARALLEL_Y.map((y) => mk(parallel(y), true)),
-    };
-  }, []);
+const Sketch: React.FC<{
+  ph: PhaseInfo;
+  head: THREE.BufferGeometry;
+  tube: THREE.BufferGeometry;
+  ch: CharacterDef;
+  holoFill: THREE.Material;
+}> = ({ ph, head, tube, ch, holoFill }) => {
+  const sh = useMemo(() => holoShader(), []);
+  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
+  const top = HEAD_OFFSET + ch.zMaxMm * MM;
   const p = ph.p;
-  const draw = ease(range(p, 0.0, 0.28));
-  const sweep = ease(range(p, 0.25, 0.55));
-  const ringsP = ease(range(p, 0.38, 0.62));
-  const fill = ease(range(p, 0.58, 0.9));
-  const lineFade = 1 - range(p, 0.82, 1) * 0.85;
-  holo.body.opacity = fill * 0.85;
-  (holo.body as THREE.MeshPhysicalMaterial).emissiveIntensity = 0.35 + (1 - fill) * 0.6;
-  const fillPlane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
-  fillPlane.constant = fill * (HEIGHT + 0.05);
-  setClip(allHolo, [fillPlane]);
+  const reveal = ease(range(p, 0.0, 0.35));
+  const grid = ease(range(p, 0.3, 0.55));
+  const fill = ease(range(p, 0.55, 0.88));
+  sh.uniforms.uReveal.value = -0.05 + reveal * (top + 0.1);
+  sh.uniforms.uGrid.value = grid;
+  sh.uniforms.uFade.value = 1 - range(p, 0.85, 1) * 0.8;
+  plane.constant = fill * (top + 0.02);
+  setClip([holoFill], [plane]);
+  (holoFill as THREE.MeshPhysicalMaterial).opacity = 0.35 + fill * 0.45;
   return (
     <group>
-      {strokes.outline.map((s, i) => (
-        <Stroke key={`o${i}`} geo={s.geo} halo={s.halo} prog={draw} opacity={lineFade} />
-      ))}
-      {strokes.eyes.map((s, i) => (
-        <Stroke key={`e${i}`} geo={s.geo} halo={s.halo} prog={draw} opacity={lineFade * (1 - sweep)} />
-      ))}
-      {strokes.meridians.map((s, i) => {
-        const at = i / N_MERIDIANS;
-        const vis = clamp((sweep - at) * 6);
-        return <Stroke key={`m${i}`} geo={s.geo} halo={s.halo} prog={vis} opacity={lineFade * 0.8} />;
-      })}
-      {strokes.parallels.map((s, i) => {
-        const vis = clamp((ringsP - i / PARALLEL_Y.length) * 5);
-        return <Stroke key={`p${i}`} geo={s.geo} halo={s.halo} prog={vis} opacity={lineFade * 0.7} />;
-      })}
-      {fill > 0 ? <Tubito mats={holo} showPupils={false} /> : null}
-      {/* filo luminoso del relleno */}
-      {fill > 0 && fill < 1 ? (
-        <mesh position={[0, fillPlane.constant, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[radiusAt(fillPlane.constant) + 0.01, 0.012, 8, 96]} />
-          <meshBasicMaterial color="#ffe0a8" toneMapped={false} />
-        </mesh>
-      ) : null}
+      <Tubito head={head} tube={tube} ch={ch} headMat={sh} tubeMat={sh} />
+      {fill > 0 ? <Tubito head={head} tube={tube} ch={ch} headMat={holoFill} tubeMat={holoFill} /> : null}
     </group>
   );
 };
 
-// ---------- Fase 3: impresión capa por capa ----------
-const Print: React.FC<{ ph: PhaseInfo; raw: TubitoMaterials; allRaw: THREE.Material[] }> = ({
-  ph,
-  raw,
-  allRaw,
-}) => {
+// ---------- Fase 3: la cabeza se imprime capa por capa ----------
+const Print: React.FC<{
+  ph: PhaseInfo;
+  head: THREE.BufferGeometry;
+  ch: CharacterDef;
+  raw: THREE.Material;
+  rawCap: THREE.Material;
+}> = ({ ph, head, ch, raw, rawCap }) => {
   const pei = useMemo(() => makePEI(), []);
   const soft = useMemo(() => makeSoft(), []);
+  const prof = useMemo(() => radiusProfile(head), [head]);
   const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
-  const h = 0.02 + ph.p * (HEIGHT + 0.03);
-  plane.constant = h;
-  setClip(allRaw, [plane]);
-  const r = radiusAt(Math.min(h, HEIGHT - 0.01));
-  const ang = ph.local * 9;
-  const tip: [number, number, number] = [Math.sin(ang) * r, h + 0.006, Math.cos(ang) * r];
   const steamMat = useMemo(
     () =>
-      Array.from(
-        { length: 10 },
-        () => new THREE.SpriteMaterial({ map: soft, color: "#fff3e6", transparent: true, depthWrite: false }),
-      ),
+      Array.from({ length: 10 }, () => new THREE.SpriteMaterial({ map: soft, color: "#fff3e6", transparent: true, depthWrite: false })),
     [soft],
   );
-  const fresh = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: "#f4ede2",
-        emissive: "#ff7a2a",
-        emissiveIntensity: 0.35,
-        roughness: 0.15,
-        clearcoat: 1,
-      }),
-    [],
-  );
-  const infillMat = useMemo(() => {
-    const c = document.createElement("canvas");
-    c.width = c.height = 512;
-    const g = c.getContext("2d")!;
-    g.fillStyle = "#d9d1c3";
-    g.fillRect(0, 0, 512, 512);
-    g.strokeStyle = "#f3ece0";
-    g.lineWidth = 5;
-    for (let i = -512; i < 1024; i += 34) {
-      g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 512, 512); g.stroke();
-      g.beginPath(); g.moveTo(i + 512, 0); g.lineTo(i, 512); g.stroke();
-    }
-    for (let k = 0; k < 3; k++) {
-      g.beginPath(); g.arc(256, 256, 250 - k * 7, 0, Math.PI * 2); g.lineWidth = 6; g.stroke();
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.4, clearcoat: 0.3 });
-  }, []);
   const threadMat = useMemo(
-    () => new THREE.MeshPhysicalMaterial({ color: "#f2ebdf", roughness: 0.2, transmission: 0.3, thickness: 0.01 }),
+    () => new THREE.MeshPhysicalMaterial({ color: "#d8d4cc", roughness: 0.2, transmission: 0.3, thickness: 0.01 }),
     [],
   );
   const threads = useMemo(
@@ -334,53 +280,56 @@ const Print: React.FC<{ ph: PhaseInfo; raw: TubitoMaterials; allRaw: THREE.Mater
       Array.from({ length: 4 }, (_, i) => {
         const a0 = random(`ta${i}`) * Math.PI * 2;
         const a1 = a0 + 0.6 + random(`tb${i}`) * 1.2;
-        return { a0, a1, dy: 0.05 + random(`tc${i}`) * 0.15 };
+        return { a0, a1, dy: 0.01 + random(`tc${i}`) * 0.03 };
       }),
     [],
   );
+  const baseY = -ch.zMinMm * MM; // cabeza apoyada en la cama, hueco hacia abajo
+  const H = (ch.zMaxMm - ch.zMinMm) * MM;
+  const k = range(ph.p, 0, 0.95);
+  const h = 0.002 + k * (H + 0.004);
+  plane.constant = h;
+  setClip([raw, rawCap], [plane]);
+  // el radio se mide en coordenadas de la pieza (cuyo origen está a baseY de la cama)
+  const r = prof(h - baseY) * 0.96;
+  const ang = ph.local * 10;
+  const done = ph.p > 0.95;
+  const tip: [number, number, number] = done
+    ? [0.12, H + 0.12 + range(ph.p, 0.95, 1) * 0.1, 0.05]
+    : [Math.sin(ang) * r, h + 0.002, Math.cos(ang) * r];
   return (
     <group>
-      <mesh position={[0, -0.02, 0]} receiveShadow>
-        <boxGeometry args={[5, 0.04, 5]} />
+      <mesh position={[0, -0.01, 0]} receiveShadow>
+        <boxGeometry args={[3, 0.02, 3]} />
         <meshPhysicalMaterial map={pei} roughness={0.55} metalness={0.2} clearcoat={0.3} />
       </mesh>
-      <Tubito mats={raw} showPupils={false} />
-      {h < HEIGHT - 0.02 ? (
-        <mesh position={[0, h - 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]} material={infillMat}>
-          <circleGeometry args={[Math.max(0.01, r - 0.004), 96]} />
-        </mesh>
-      ) : null}
-      {/* capa recién depositada, brillante y caliente */}
-      {h < HEIGHT ? (
-        <mesh position={[0, h - 0.006, 0]} rotation={[Math.PI / 2, 0, 0]} material={fresh}>
-          <torusGeometry args={[r, 0.009, 8, 128]} />
-        </mesh>
-      ) : null}
-      <Nozzle position={tip} />
-      {/* hilitos finos de PLA */}
+      <group position={[0, baseY, 0]} rotation={[0, ch.faceRot + 0.5, 0]}>
+        <mesh geometry={head} material={raw} castShadow receiveShadow />
+        <mesh geometry={head} material={rawCap} />
+      </group>
+      <Nozzle position={tip} scale={0.32} />
       {threads.map((t, i) => {
-        const y = Math.max(0.05, h - t.dy);
-        const rr = radiusAt(y) + 0.004;
+        const y = Math.max(0.01, h - t.dy);
+        const rr = prof(y - baseY) * 0.98;
         const p0 = new THREE.Vector3(Math.sin(t.a0) * rr, y, Math.cos(t.a0) * rr);
-        const p2 = new THREE.Vector3(Math.sin(t.a1) * rr, y - 0.02, Math.cos(t.a1) * rr);
+        const p2 = new THREE.Vector3(Math.sin(t.a1) * rr, y - 0.004, Math.cos(t.a1) * rr);
         const mid = p0.clone().add(p2).multiplyScalar(0.5);
-        mid.setLength(rr * 1.18);
-        mid.y = y - 0.08;
-        const geo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(p0, mid, p2), 24, 0.0016, 5);
-        return h > 0.2 ? <mesh key={i} geometry={geo} material={threadMat} /> : null;
+        mid.setLength(rr * 1.15);
+        mid.y = y - 0.02;
+        const geo = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(p0, mid, p2), 20, 0.0006, 5);
+        return h > 0.05 && !done ? <mesh key={i} geometry={geo} material={threadMat} /> : null;
       })}
-      {/* vapor de calor */}
       {steamMat.map((m, i) => {
         const period = 1.6 + random(`sp${i}`) * 0.8;
-        const k = ((ph.local + random(`so${i}`) * period) % period) / period;
+        const kk = ((ph.local + random(`so${i}`) * period) % period) / period;
         const a = ang - 0.6 - random(`sa${i}`) * 1.2;
-        m.opacity = Math.sin(k * Math.PI) * 0.22;
-        const sc = 0.12 + k * 0.35;
+        m.opacity = done ? 0 : Math.sin(kk * Math.PI) * 0.18;
+        const sc = 0.03 + kk * 0.1;
         return (
           <sprite
             key={i}
             material={m}
-            position={[Math.sin(a) * (r + 0.05), h + 0.05 + k * 0.6, Math.cos(a) * (r + 0.05)]}
+            position={[Math.sin(a) * (r + 0.01), h + 0.01 + kk * 0.15, Math.cos(a) * (r + 0.01)]}
             scale={[sc, sc, sc]}
           />
         );
@@ -400,28 +349,60 @@ const Table: React.FC = () => {
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
       <planeGeometry args={[9, 9]} />
-      <meshPhysicalMaterial
-        map={wood}
-        alphaMap={alpha}
-        transparent
-        roughness={0.55}
-        clearcoat={0.15}
-        clearcoatRoughness={0.5}
-      />
+      <meshPhysicalMaterial map={wood} alphaMap={alpha} transparent roughness={0.55} clearcoat={0.15} clearcoatRoughness={0.5} />
     </mesh>
   );
+};
+
+// Destello del guiño
+const Sparkle: React.FC<{ pos: THREE.Vector3; k: number }> = ({ pos, k }) => {
+  const tex = useMemo(() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const g = c.getContext("2d")!;
+    const grd = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grd.addColorStop(0, "rgba(255,255,255,1)");
+    grd.addColorStop(0.15, "rgba(255,245,220,0.6)");
+    grd.addColorStop(1, "rgba(255,240,200,0)");
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 256, 256);
+    g.fillStyle = "rgba(255,255,255,0.95)";
+    for (const [w, hh] of [
+      [256, 6],
+      [6, 256],
+    ]) {
+      g.beginPath();
+      g.ellipse(128, 128, w / 2, hh / 2, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    return new THREE.CanvasTexture(c);
+  }, []);
+  const mat = useMemo(
+    () => new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, blending: THREE.AdditiveBlending }),
+    [tex],
+  );
+  const s = Math.sin(Math.PI * clamp(k)) * 0.16;
+  mat.rotation = k * 1.2;
+  if (s <= 0) return null;
+  return <sprite material={mat} position={pos} scale={[s, s, s]} />;
 };
 
 export const Scene3D: React.FC<{
   ph: PhaseInfo;
   palette: Palette;
-}> = ({ ph, palette }) => {
+  character: CharacterId;
+  head: THREE.BufferGeometry | null;
+  tube: THREE.BufferGeometry | null;
+}> = ({ ph, palette, character, head, tube }) => {
+  const ch = CHARACTERS[character];
   const M = useMaterials(palette);
-  const allRaw = useMemo(() => M.all(M.raw), [M]);
-  const allPainted = useMemo(() => M.all(M.painted), [M]);
-  const allHolo = useMemo(() => M.all(M.holo), [M]);
   const wipeLow = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
   const wipeHigh = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
+  if (!head || !tube) return null;
+
+  const headTop = HEAD_OFFSET + ch.zMaxMm * MM;
+  const headMid = HEAD_OFFSET + ((ch.zMaxMm + ch.zMinMm) / 2) * MM;
+  const headBottom = HEAD_OFFSET + ch.zMinMm * MM;
 
   let cam = { pos: new THREE.Vector3(0, 1, 4), target: new THREE.Vector3(0, 1, 0), fov: 30 };
   let content: React.ReactNode = null;
@@ -444,16 +425,15 @@ export const Scene3D: React.FC<{
       </>
     );
   } else if (ph.phase === "sketch") {
-    const front = range(ph.p, 0.22, 1);
-    const a = ease(front) * Math.PI * 1.35;
-    const rad = 7.4 - ease(ph.p) * 1.2;
+    const a = Math.PI * 0.15 + ease(ph.p) * Math.PI * 1.25;
+    const rad = 5.6 - ease(ph.p) * 0.9;
     cam = {
-      pos: new THREE.Vector3(Math.sin(a) * rad, 0.95 + ease(front) * 1.1, Math.cos(a) * rad),
-      target: new THREE.Vector3(0, 0.8, 0),
-      fov: 30,
+      pos: new THREE.Vector3(Math.sin(a) * rad, 1.0 + ease(ph.p) * 0.6, Math.cos(a) * rad),
+      target: new THREE.Vector3(0, 0.9 + ease(ph.p) * 0.15, 0),
+      fov: 26,
     };
     env = 0.4;
-    content = <Sketch ph={ph} holo={M.holo} allHolo={allHolo} />;
+    content = <Sketch ph={ph} head={head} tube={tube} ch={ch} holoFill={M.holo} />;
     lights = (
       <>
         <ambientLight intensity={0.3} />
@@ -461,101 +441,94 @@ export const Scene3D: React.FC<{
       </>
     );
   } else if (ph.phase === "print") {
-    const h = 0.02 + ph.p * (HEIGHT + 0.03);
-    const a = 0.5 + ph.local * 0.12;
-    const rad = 5.0 - Math.sin(ph.p * Math.PI) * 0.6;
+    const H = (ch.zMaxMm - ch.zMinMm) * MM;
+    const h = range(ph.p, 0, 0.95) * H;
+    const a = 0.2 + ph.local * 0.1;
+    const rad = 2.1 - Math.sin(ph.p * Math.PI) * 0.3;
     cam = {
-      pos: new THREE.Vector3(Math.sin(a) * rad, h + 0.9, Math.cos(a) * rad),
-      target: new THREE.Vector3(0, Math.max(0.2, h - 0.02), 0),
+      pos: new THREE.Vector3(Math.sin(a) * rad, h + 0.45, Math.cos(a) * rad),
+      target: new THREE.Vector3(0, Math.max(0.12, h * 0.6 + 0.08), 0),
       fov: 22,
     };
     env = 0.55;
-    content = <Print ph={ph} raw={M.raw} allRaw={allRaw} />;
+    content = <Print ph={ph} head={head} ch={ch} raw={M.raw} rawCap={M.rawCap} />;
     lights = (
       <>
         <spotLight
-          position={[2.5, 4, 2]}
+          position={[1.2, 2, 1]}
           angle={0.5}
           penumbra={0.8}
-          intensity={60}
+          intensity={25}
           color="#ffc58a"
           castShadow
-          shadow-mapSize={[2048, 2048]}
-          shadow-bias={-0.0004}
+          shadow-mapSize={[1024, 1024]}
+          shadow-bias={-0.0002}
         />
-        <pointLight position={[-2, 1.5, -1.5]} intensity={8} color="#86aaff" />
-        <pointLight position={[0, 2.5, -2.5]} intensity={10} color="#ffffff" />
+        <pointLight position={[-1, 0.8, -0.8]} intensity={3} color="#86aaff" />
+        <pointLight position={[0, 1.2, -1.2]} intensity={4} color="#ffffff" />
       </>
     );
   } else {
-    // pintado + guiño: misma mesa, misma luz cálida de ventana
     const isWink = ph.phase === "wink";
-    const wipe = isWink ? 2 : ease(range(ph.local, 0.1, Math.min(1.3, ph.len * 0.5))) * 1.95;
+    const wipeK = isWink ? 1 : ease(range(ph.local, 0.15, Math.min(1.6, ph.len * 0.6)));
+    const wipe = headBottom + wipeK * (headTop - headBottom + 0.01);
     wipeLow.constant = wipe;
     wipeHigh.constant = -wipe;
-    setClip(allPainted, [wipeLow]);
-    setClip(allRaw, [wipeHigh]);
+    setClip([M.head], [wipeLow]);
+    setClip([M.raw], [wipeHigh]);
 
-    const winkT = isWink ? ph.local : 0;
-    const lid = isWink
-      ? winkT < 0.85
-        ? 0
-        : winkT < 1.05
-          ? easeOut((winkT - 0.85) / 0.2)
-          : winkT < 1.35
-            ? 1
-            : 1 - easeOut((winkT - 1.35) / 0.25)
-      : 0;
-    const look = isWink ? easeOut(range(winkT, 0.1, 0.5)) : 0;
-    const tilt = isWink ? Math.sin(Math.PI * clamp((winkT - 0.75) / 0.9)) * 0.08 : 0;
-    const turn = isWink ? 0 : -0.35 + ease(ph.p) * 0.25;
+    const wt = isWink ? ph.local : 0;
+    // movimiento canchero: se inclina, guiña con un destello y vuelve
+    const tilt = isWink ? Math.sin(Math.PI * clamp((wt - 0.55) / 1.1)) * 0.09 : 0;
+    const hop = isWink ? Math.max(0, Math.sin(Math.PI * clamp((wt - 0.5) / 0.35))) * 0.03 : 0;
+    const turn = isWink ? -0.05 * (1 - easeOut(range(wt, 0, 0.5))) : -0.5 + ease(ph.p) * 0.45;
+    const sparkleK = isWink ? range(wt, 0.85, 1.45) : 0;
 
     if (isWink) {
-      const k = ease(range(ph.local, 0, 0.9));
+      const k = ease(range(wt, 0, 0.9));
       cam = {
-        pos: new THREE.Vector3(0.5 * (1 - k), 1.25 + k * 0.1, 6.2 - k * 1.7),
-        target: new THREE.Vector3(0, 0.95 + k * 0.12, 0),
-        fov: 28,
+        pos: new THREE.Vector3(0.25 * (1 - k), headMid + 0.05, 3.2 - k * 0.9),
+        target: new THREE.Vector3(0, headMid - 0.12 * (1 - k), 0),
+        fov: 24,
       };
     } else {
-      const k = ease(ph.p);
+      // arranca en la cabeza (se ve el pintado) y abre a plano entero sobre la mesa
+      const k = ease(range(ph.p, 0.25, 1));
       cam = {
-        pos: new THREE.Vector3(2.2 - k * 1.6, 0.9 + k * 0.35, 7.2 - k * 1.0),
-        target: new THREE.Vector3(0, 0.82 + k * 0.1, 0),
-        fov: 28,
+        pos: new THREE.Vector3(0.5 + k * 0.6, headMid + 0.05 - k * 0.55, 1.4 + k * 3.6),
+        target: new THREE.Vector3(0, headMid - k * 0.62, 0),
+        fov: 24,
       };
     }
-    env = 0.45;
+    env = 0.5;
+    const eye = new THREE.Vector3(ch.eyeMm[0] * MM, HEAD_OFFSET + ch.eyeMm[1] * MM, (ch.eyeMm[2] + 1.5) * MM);
     content = (
       <group>
         <Table />
-        <group rotation={[0, turn, tilt]}>
-          <Tubito mats={M.painted} lidR={lid} lookX={-look * 0.05} lookY={look * 0.08} showPupils />
-          {wipe < 1.95 ? <Tubito mats={M.raw} showPupils={false} /> : null}
-          {wipe > 0 && wipe < 1.9 ? (
-            <mesh position={[0, wipe, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[radiusAt(wipe) + 0.004, 0.006, 8, 128]} />
-              <meshPhysicalMaterial color={palette.body} clearcoat={1} roughness={0.05} />
-            </mesh>
-          ) : null}
+        <group rotation={[0, turn, 0]} position={[0, hop, 0]}>
+          <group rotation={[0, 0, -tilt]}>
+            <Tubito head={head} tube={tube} ch={ch} headMat={wipeK < 1 ? [M.head, M.raw] : [M.head]} tubeMat={M.tube} />
+            <Sparkle pos={eye} k={sparkleK} />
+          </group>
         </group>
       </group>
     );
     lights = (
       <>
         <spotLight
-          position={[-3.2, 3.4, 1.6]}
-          angle={0.55}
+          position={[-3.2, 3.6, 2]}
+          angle={0.5}
           penumbra={0.9}
           intensity={70}
           color="#ffcf98"
           castShadow
-          shadow-mapSize={[2048, 2048]}
-          shadow-bias={-0.0004}
+          shadow-mapSize={[1024, 1024]}
+          shadow-bias={-0.0003}
           shadow-radius={6}
         />
-        <hemisphereLight args={["#bcd3ff", "#6b4a2e", 0.5]} />
-        <pointLight position={[2.2, 1.6, -1.8]} intensity={9} color="#9ec2ff" />
+        <hemisphereLight args={["#bcd3ff", "#6b4a2e", 0.55]} />
+        <pointLight position={[2.2, 2.2, -1.8]} intensity={10} color="#9ec2ff" />
+        <pointLight position={[0.6, headMid + 0.3, 1.4]} intensity={1.2} color="#fff2e0" />
       </>
     );
   }
@@ -569,5 +542,3 @@ export const Scene3D: React.FC<{
     </>
   );
 };
-
-export { EYE_X, EYE_Y, EYE_Z };

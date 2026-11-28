@@ -1,4 +1,5 @@
 import { Composition, Folder, Still } from "remotion";
+import { StlPreview } from "./mambo/StlPreview";
 import { Miniatura, NaceUnTubito, naceSchema, thumbSchema } from "./mambo/NaceUnTubito";
 import { HelloWorld } from "./HelloWorld";
 import { Logo } from "./HelloWorld/Logo";
@@ -53,6 +54,7 @@ export const RemotionRoot: React.FC = () => {
       />
 
       <Folder name="MamboLab">
+        <Still id="Control-STL" component={StlPreview} width={1080} height={1080} defaultProps={{ name: "fantasma" }} />
         {[
           { id: "NaceUnTubito-20s", cut: "20" as const, showText: true },
           { id: "NaceUnTubito-10s", cut: "10" as const, showText: true },
@@ -72,10 +74,12 @@ export const RemotionRoot: React.FC = () => {
               cut: c.cut,
               showText: c.showText,
               episode: 1,
-              optionA: "Gata bandida",
-              optionB: "Duende",
-              bodyColor: "#e4572e",
-              baseColor: "#2a2624",
+              optionA: "Duende",
+              optionB: "Alien",
+              character: "fantasma" as const,
+              rawColor: "#9d9c97",
+              headColor: "#f3f1ea",
+              tubeColor: "#151515",
               withAudio: true,
             }}
           />
@@ -93,10 +97,12 @@ export const RemotionRoot: React.FC = () => {
               cut: "20" as const,
               showText: false,
               episode: 1,
-              optionA: "Gata bandida",
-              optionB: "Duende",
-              bodyColor: "#e4572e",
-              baseColor: "#2a2624",
+              optionA: "Duende",
+              optionB: "Alien",
+              character: "fantasma" as const,
+              rawColor: "#9d9c97",
+              headColor: "#f3f1ea",
+              tubeColor: "#151515",
               withAudio: false,
             }}
           />
