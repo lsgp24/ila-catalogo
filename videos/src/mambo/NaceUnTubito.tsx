@@ -163,7 +163,7 @@ const Caption: React.FC<{ t: number; from: number; to: number; lines: string[]; 
         opacity: o,
       }}
     >
-      <div style={{ padding: "18px 40px", borderRadius: 36, background: "rgba(10,8,6,0.38)", backdropFilter: "blur(8px)" }}>
+      <div style={{ padding: "18px 40px", borderRadius: 36, background: "rgba(10,8,6,0.45)" }}>
         {lines.map((l) => (
           <Line key={l} size={size}>
             {l}
