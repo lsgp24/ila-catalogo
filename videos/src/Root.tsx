@@ -1,4 +1,5 @@
-import { Composition, Folder } from "remotion";
+import { Composition, Folder, Still } from "remotion";
+import { Miniatura, NaceUnTubito, naceSchema, thumbSchema } from "./mambo/NaceUnTubito";
 import { HelloWorld } from "./HelloWorld";
 import { Logo } from "./HelloWorld/Logo";
 import { Title } from "./HelloWorld/Title";
@@ -51,6 +52,56 @@ export const RemotionRoot: React.FC = () => {
         }}
       />
 
+      <Folder name="MamboLab">
+        {[
+          { id: "NaceUnTubito-20s", cut: "20" as const, showText: true },
+          { id: "NaceUnTubito-10s", cut: "10" as const, showText: true },
+          { id: "NaceUnTubito-20s-SinTexto", cut: "20" as const, showText: false },
+          { id: "NaceUnTubito-10s-SinTexto", cut: "10" as const, showText: false },
+        ].map((c) => (
+          <Composition
+            key={c.id}
+            id={c.id}
+            component={NaceUnTubito}
+            schema={naceSchema}
+            durationInFrames={c.cut === "20" ? 600 : 300}
+            fps={30}
+            width={1080}
+            height={1920}
+            defaultProps={{
+              cut: c.cut,
+              showText: c.showText,
+              episode: 1,
+              optionA: "Gata bandida",
+              optionB: "Duende",
+              bodyColor: "#e4572e",
+              baseColor: "#2a2624",
+              withAudio: true,
+            }}
+          />
+        ))}
+        {[1, 2, 3].map((v) => (
+          <Still
+            key={v}
+            id={`Miniatura-${v}`}
+            component={Miniatura}
+            schema={thumbSchema}
+            width={1080}
+            height={1920}
+            defaultProps={{
+              variant: v,
+              cut: "20" as const,
+              showText: false,
+              episode: 1,
+              optionA: "Gata bandida",
+              optionB: "Duende",
+              bodyColor: "#e4572e",
+              baseColor: "#2a2624",
+              withAudio: false,
+            }}
+          />
+        ))}
+      </Folder>
     </>
   );
 };
