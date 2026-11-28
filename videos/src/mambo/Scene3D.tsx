@@ -394,7 +394,8 @@ export const Scene3D: React.FC<{
   character: CharacterId;
   head: THREE.BufferGeometry | null;
   tube: THREE.BufferGeometry | null;
-}> = ({ ph, palette, character, head, tube }) => {
+  still?: boolean; // miniaturas: personaje derecho, sin inclinación
+}> = ({ ph, palette, character, head, tube, still }) => {
   const ch = CHARACTERS[character];
   const M = useMaterials(palette);
   const wipeLow = useMemo(() => new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), []);
@@ -480,8 +481,8 @@ export const Scene3D: React.FC<{
 
     const wt = isWink ? ph.local : 0;
     // movimiento canchero: se inclina, guiña con un destello y vuelve
-    const tilt = isWink ? Math.sin(Math.PI * clamp((wt - 0.55) / 1.1)) * 0.09 : 0;
-    const hop = isWink ? Math.max(0, Math.sin(Math.PI * clamp((wt - 0.5) / 0.35))) * 0.03 : 0;
+    const tilt = isWink && !still ? Math.sin(Math.PI * clamp((wt - 0.55) / 1.1)) * 0.09 : 0;
+    const hop = isWink && !still ? Math.max(0, Math.sin(Math.PI * clamp((wt - 0.5) / 0.35))) * 0.03 : 0;
     const turn = isWink ? -0.05 * (1 - easeOut(range(wt, 0, 0.5))) : -0.5 + ease(ph.p) * 0.45;
     const sparkleK = isWink ? range(wt, 0.85, 1.45) : 0;
 

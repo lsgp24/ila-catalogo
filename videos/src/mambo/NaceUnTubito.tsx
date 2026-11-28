@@ -284,6 +284,7 @@ export const NaceUnTubito: React.FC<NaceProps & { atTime?: number }> = (props) =
           character={props.character}
           head={head}
           tube={tube}
+          still={props.atTime !== undefined}
           palette={{ raw: props.rawColor, head: props.headColor, tube: props.tubeColor }}
         />
         </Catch>
@@ -303,7 +304,8 @@ export const NaceUnTubito: React.FC<NaceProps & { atTime?: number }> = (props) =
 // ---------- Miniaturas ----------
 export const thumbSchema = naceSchema.extend({ variant: z.number() });
 export const Miniatura: React.FC<z.infer<typeof thumbSchema>> = (props) => {
-  const times: Record<number, number> = { 1: 16.2, 2: 9.2, 3: 18.1 };
+  const times: Record<number, number> = { 1: 16.2, 2: 9.2, 3: 18.15 };
+  const titleTop: Record<number, string> = { 1: "58%", 2: "16%", 3: "16%" };
   const titles: Record<number, string[]> = {
     1: ["Nace un", "tubito"],
     2: ["Capa", "por capa"],
@@ -312,7 +314,7 @@ export const Miniatura: React.FC<z.infer<typeof thumbSchema>> = (props) => {
   return (
     <AbsoluteFill>
       <NaceUnTubito {...props} cut="20" showText={false} withAudio={false} atTime={times[props.variant]} />
-      <div style={{ position: "absolute", top: "16%", left: 0, right: 0, display: "flex", flexDirection: "column", alignItems: "center" }}>
+      <div style={{ position: "absolute", top: titleTop[props.variant], left: 0, right: 0, display: "flex", flexDirection: "column", alignItems: "center" }}>
         <div style={{ padding: "22px 44px", borderRadius: 40, background: "rgba(10,8,6,0.4)" }}>
           {titles[props.variant].map((l) => (
             <Line key={l} size={130}>
